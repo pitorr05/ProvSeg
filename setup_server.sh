@@ -46,15 +46,28 @@ else
   SETS="--only seqxgpt,semeval8c,beemo"
 fi
 
-echo "==> building word-level provenance data"
-python scripts/build_data.py --hf ../data/hf --refs ../refs --out ../data/processed $SETS
+echo "==> preparing/validating word-level data without overwriting existing artifacts"
+if [ "$PROFILE" = full ]; then
+  DATASETS="seqxgpt semeval8c beemo pasted coauthor editlens apt_eval"
+else
+  DATASETS="seqxgpt semeval8c beemo"
+fi
+for dataset in $DATASETS; do
+  if [ -f "../data/processed/${dataset}.jsonl" ]; then
+    echo "Keeping existing ${dataset}.jsonl; run prepare explicitly to audit its split protocol."
+  else
+    python -m provseg prepare --dataset "$dataset" --from-raw
+  fi
+done
 
 python -c "import torch; print('CUDA available:', torch.cuda.is_available(), '| GPUs:', torch.cuda.device_count())"
 cat <<'EOF'
 
 Setup done. Next:
-  LIMIT=50 bash run_seqxgpt.sh && LIMIT=50 bash run_provseg.sh   # quick test (../results_test/)
-  bash run_seqxgpt.sh                      # run 1: official SeqXGPT     -> ../results/seqxgpt/
-  bash run_provseg.sh                      # run 2: ProvSeg S1..S4       -> ../results/provseg/, ../results/compare/
-  cat ../results/compare/table_ladder.md
+  python -m provseg prepare --config configs/framework.yaml
+  python -m provseg extract --config configs/framework.yaml
+  python -m provseg ablate --config configs/framework.yaml --seeds 13 21 42 --dry-run
+  python -m provseg ablate --config configs/framework.yaml --seeds 13 21 42
+  python -m provseg reproduce --manifest experiments/paper.yaml
+  # Development uses dev only; final test requires a separately frozen protocol.
 EOF

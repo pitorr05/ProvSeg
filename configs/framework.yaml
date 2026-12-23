@@ -1,0 +1,67 @@
+name: framework
+abstention: true
+paths:
+  data: ../data/processed
+  features: ../data/feats_research
+  runs: ../runs_review
+  results: ../results_review
+  raw_hf: ../data/hf
+  references: ../refs
+  calibration_file: ''
+  inference_output_dir: ''
+data:
+  dataset: semeval8c
+  train_datasets: [semeval8c]
+  train_data_paths: []
+  eval_data_path: ''
+  dev_data_paths: []
+  protocol_manifest: ''
+features:
+  batch_size: 1
+  kind: contrast
+  columns: [0, 1, 2, 7, 4, 5]
+  observer: Qwen/Qwen2.5-0.5B
+  performer: Qwen/Qwen2.5-0.5B-Instruct
+  observer_revision: main
+  performer_revision: main
+  logprob_models: [gpt2, EleutherAI/gpt-neo-125m, EleutherAI/pythia-410m, Qwen/Qwen2.5-0.5B]
+  train_feature_paths: []
+  eval_feature_path: ''
+model:
+  context: microsoft/deberta-v3-base
+  context_revision: main
+  boundary: true
+  evidence_dropout: 0.1
+  boundary_loss_weight: 0.5
+  boundary_positive_weight: 5.0
+  decoder: coalition_robust
+  robust_weight: 0.5
+  group_dropout: true
+  evidence_families: []
+  stability_confidence: true
+  require_coalition_consensus: true
+training:
+  epochs: 20
+  batch_size: 8
+  learning_rate: 0.00005
+  encoder_learning_rate: 0.00002
+  window: 160
+  max_tokens: 512
+  train_cap: 25000
+  dev_cap: 2500
+  limit: 0
+  cpu_threads: 2
+  bf16: true
+  device: auto
+  selection_metric: word_macro_f1
+calibration:
+  alpha: 0.05
+  delta: 0.1
+  span_mode: true
+  span_reduction: min
+  method: bonferroni
+  risk_target: document
+  max_doc_words: 8192
+  max_group_documents: 64
+  min_documents: 10
+  thresholds: [0.5, 0.7, 0.9]

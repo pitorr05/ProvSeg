@@ -1,0 +1,4 @@
+label: 'Family-deletion CLI integration only: two records per split, six cached channels, no context, one epoch. Not a quality comparison.'
+plans:
+  - ../../results_explicit_cpu/coalition_cpu_ablation_plan.json
+output: ../../results_explicit_cpu/assets

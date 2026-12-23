@@ -30,7 +30,7 @@ import torch
 from torch import nn
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _baseline_io import dump, gold, load, word_macro_f1  # noqa: E402
+from _baseline_io import dump, gold, load, word_macro_f1, add_contract_arguments, signed_run, load_arguments  # noqa: E402
 
 
 def adjacency(L, filter_pos):
@@ -127,14 +127,14 @@ def main():
     ap.add_argument("--bs", type=int, default=32)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--limit", type=int, default=0)
+    add_contract_arguments(ap)
     a = ap.parse_args()
-    name = f"markov{'' if a.t > 0 else '_raw'}_{a.score}_{a.ds}"
-    if os.path.exists(os.path.join(a.out, name, f"pred_{a.ds}.pkl")):
-        print(f"[{name}] already done -> skip")
+    name, signature, contract, complete = signed_run(a, f"markov_word_adapter_{a.score}")
+    if complete:
         return
     torch.manual_seed(a.seed)
     rng = np.random.default_rng(a.seed)
-    S = load(a.ds, a.data, a.feats, a.score, a.limit)
+    S = load_arguments(a, a.score)
     tr = np.concatenate([s for _, s in S["train"]])
     lo, hi = np.percentile(tr, [1, 99])
     filter_pos = a.filter_pos if a.t > 0 else 0
@@ -159,10 +159,11 @@ def main():
         if f1 > best:
             best, best_state = f1, {k: v.clone() for k, v in model.state_dict().items()}
     model.load_state_dict(best_state)
-    items = S["dev"] + S["cal"] + S["test"]
+    items = [item for sp in a.predict_splits.split(",") for item in S[sp]]
     probs = predict(model, items, lo, hi, a.bs, A_cache, filter_pos)
     rd = dump(a.out, name, a.ds, f"markov{'' if a.t > 0 else '_raw'}_{a.score}", items, probs,
-              [(p >= 0.5).astype(int) for p in probs], {"t": a.t, "filter_pos": filter_pos, "best_dev_f1": best})
+              [(p >= 0.5).astype(int) for p in probs], {"t": a.t, "filter_pos": filter_pos, "best_dev_f1": best,
+              "signature": signature, "contract": contract, "reproduction_status": "adapted_word_model", "seed": a.seed})
     print(f"[{name}] best dev F1 {best:.4f} -> {rd}")
 
 

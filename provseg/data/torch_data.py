@@ -40,6 +40,9 @@ def load_records(paths, splits=None, limit=0, cap=0, seed=0):
                 if limit and len(rs) >= limit:
                     break
         out += cap_subset(rs, cap)
+    identifiers = [r["meta"]["uid"] for r in out]
+    if len(set(identifiers)) != len(identifiers):
+        raise ValueError("duplicate record UID in requested data")
     return out
 
 
@@ -64,19 +67,30 @@ class FeatureStore:
     def __init__(self, npz_paths, feat_idx=None):
         self.arrs = {}
         for p in npz_paths:
-            z = np.load(p)
-            for k in z.files:
-                self.arrs[k] = z[k]
+            with np.load(p) as z:
+                for k in z.files:
+                    array = z[k]
+                    if k in self.arrs and not np.array_equal(self.arrs[k], array, equal_nan=True):
+                        raise ValueError(f"conflicting feature caches for UID {k}: {p}")
+                    self.arrs[k] = array
         self.feat_idx = feat_idx
         self.mu = self.sd = None
 
     @staticmethod
     def _finite(a):
         a = np.asarray(a, dtype=np.float64)
-        return np.where(np.isfinite(a), a, np.nan)      # inf (e.g. bf16 overflow) -> treated as missing
+        if np.isinf(a).any():
+            raise FloatingPointError("infinite feature values are numerical failures, not missing evidence")
+        return a
 
     def fit_norm(self, uids):
-        X = np.concatenate([self.arrs[u] for u in uids if u in self.arrs])
+        uids = list(uids)
+        missing = [u for u in uids if u not in self.arrs]
+        if missing or not uids:
+            raise ValueError(f"training feature coverage incomplete: {len(missing)} missing; examples={missing[:3]}")
+        X = np.concatenate([self.arrs[u] for u in uids])
+        if X.ndim != 2 or (self.feat_idx is not None and max(self.feat_idx) >= X.shape[1]):
+            raise ValueError("cache feature schema too old; extract the new named feature columns")
         X = self._finite(X[:, self.feat_idx] if self.feat_idx is not None else X)
         self.mu = np.nan_to_num(np.nanmean(X, 0), nan=0.0)
         self.sd = np.nan_to_num(np.nanstd(X, 0), nan=1.0) + 1e-6
@@ -86,6 +100,8 @@ class FeatureStore:
         a = self.arrs.get(uid)
         if a is None or len(a) != n_words:
             raise KeyError(f"features missing/misaligned for {uid}")
+        if a.ndim != 2 or (self.feat_idx is not None and max(self.feat_idx) >= a.shape[1]):
+            raise ValueError("cache feature schema too old or malformed; extract contrast_2_raw_offsets into a new cache")
         a = self._finite(a[:, self.feat_idx] if self.feat_idx is not None else a)
         a = (a - self.mu) / self.sd
         # missing -> train mean (0); clip outliers so a single extreme token cannot blow up training
@@ -102,7 +118,12 @@ def load_dep(feat_dir):
 
 
 class WindowDataset(Dataset):
-    """Splits each record into consecutive windows of <= ``win`` words (no overlap)."""
+    """Consecutive windows with full word coverage and a tokenizer-length budget.
+
+    Extends the original SeqXGPT-style fixed word windows: shorten a window
+    before batching rather than silently dropping words after token truncation.
+    No text, labels or feature rows are skipped or duplicated.
+    """
 
     def __init__(self, records, tokenizer, feats: FeatureStore | None = None, dep: dict | None = None,
                  win: int = 160, max_len: int = 512):
@@ -115,13 +136,31 @@ class WindowDataset(Dataset):
             F = feats.get(uid, n) if feats is not None else None
             E = dep.get(uid) if dep is not None else None
             ed = r.get("edited") or [IGNORE] * n
-            for s in range(0, n, win):
+            s = 0
+            while s < n:
+                end = min(s + win, n)
+                if self.tok is not None:
+                    def length(stop):
+                        return len(self.tok(r["words"][s:stop], is_split_into_words=True,
+                                            truncation=False, return_attention_mask=False)["input_ids"])
+                    if length(end) > self.max_len:
+                        if length(s + 1) > self.max_len:
+                            raise ValueError(f"one word in {uid} exceeds the tokenizer budget; cannot preserve word alignment")
+                        lo, hi = s + 1, end
+                        while lo + 1 < hi:
+                            mid = (lo + hi) // 2
+                            if length(mid) <= self.max_len:
+                                lo = mid
+                            else:
+                                hi = mid
+                        end = lo
                 e = None
                 if E is not None and len(E):
-                    m = (E[:, 0] >= s) & (E[:, 1] < s + win)
+                    m = (E[:, 0] >= s) & (E[:, 1] < end)
                     e = E[m] - s
-                self.items.append((ri, s, r["words"][s:s + win], r["labels"][s:s + win],
-                                   None if F is None else F[s:s + win], e, ed[s:s + win]))
+                self.items.append((ri, s, r["words"][s:end], r["labels"][s:end],
+                                   None if F is None else F[s:end], e, ed[s:end]))
+                s = end
 
     def __len__(self):
         return len(self.items)

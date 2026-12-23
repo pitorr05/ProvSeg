@@ -6,9 +6,9 @@ Columns:
   AUROC   word-level AUROC of P(AI)
   F1s     sentence-level macro-F1 (SeqXGPT protocol: majority label per sentence)
   MAE     boundary MAE in words (SemEval-24 8C official metric; 8C only)
-  Cov@a   S3: share of words answered when "Unknown" is calibrated on the cal split so that the
-          word error rate among answered words is <= alpha with prob >= 1-delta (Learn-then-Test)
-  Risk@a  realised error rate on the answered test words (should be <= alpha)
+  Cov@a   S3: share of words answered, using answered-document risk calibration.
+  DocRisk@a / WordRisk@a report DISTINCT document and pooled-word empirical risks.
+  A certified population bound need not hold on every finite test realization.
 
   python scripts/eval_ladder.py --runs ../runs_ladder/* --data ../data/processed --out ../results_ladder
 """
@@ -74,7 +74,7 @@ def main():
     ap.add_argument("--runs", nargs="+", required=True)
     ap.add_argument("--data", default="../data/processed")
     ap.add_argument("--out", default="../results_ladder")
-    ap.add_argument("--alphas", default="0.05,0.1", help="certified error levels for the Unknown (S3) columns")
+    ap.add_argument("--alphas", default="0.05,0.1", help="answered-document risk targets")
     ap.add_argument("--delta", type=float, default=0.1)
     a = ap.parse_args()
     alphas = [float(x) for x in a.alphas.split(",")]
@@ -100,12 +100,16 @@ def main():
             cal = [u for u, v in d.items() if v["split"] == "cal" and u in recs]
             if len(cal) >= 50:
                 for al in alphas:
+                    group_ids = [recs[u]["doc_id"] for u in cal]
                     c = SelectiveCalibrator(alpha=al, delta=a.delta).fit(
                         [np.asarray(d[u]["pred"]) for u in cal], [np.asarray(d[u]["prob"]) for u in cal],
-                        [np.asarray(recs[u]["labels"]) for u in cal])
+                        [np.asarray(recs[u]["labels"]) for u in cal],
+                        group_ids=group_ids if len(set(group_ids)) < len(group_ids) else None)
                     sel = word_metrics(g, [c.apply(x, y) for x, y in zip(p, pr)])
                     row[f"Cov@{al:g}"] = sel["coverage"]
-                    row[f"Risk@{al:g}"] = sel.get("selective_risk", float("nan"))
+                    row[f"DocRisk@{al:g}"] = sel["document_selective_risk"]
+                    row[f"WordRisk@{al:g}"] = sel["selective_risk"]
+                    row[f"Certified@{al:g}"] = c.certified
             rows.append(row)
     if not rows:
         print("no runs found for", a.runs)
@@ -116,7 +120,7 @@ def main():
     df.to_csv(os.path.join(a.out, "ladder.csv"), index=False)
     lines = ["# ProvSeg ladder (test split; same documents for every row of a benchmark)", ""]
     for ds, g in df.groupby("dataset", sort=False):
-        sel_cols = [c for al in alphas for c in (f"Cov@{al:g}", f"Risk@{al:g}")]
+        sel_cols = [c for al in alphas for c in (f"Cov@{al:g}", f"DocRisk@{al:g}", f"WordRisk@{al:g}")]
         cols = [c for c in ["F1w", "AUROC", "F1s", "SpanF1", "WinDiff", "MAE"] + sel_cols if c in g and g[c].notna().any()]
         lines += [f"## {ds}  (n={int(g['n_docs'].iloc[0])} docs)", "",
                   "| method | " + " | ".join(cols) + " |", "|---|" + "---:|" * len(cols)]
@@ -124,8 +128,10 @@ def main():
             vals = [("%.2f" % r[c]) if c in ("MAE", "WinDiff") else ("%.1f" % (100 * r[c])) if pd.notna(r[c]) else "-" for c in cols]
             lines.append(f"| {r['method']} | " + " | ".join(vals) + " |")
         lines.append("")
-    lines += [f"Cov@a: % words answered with certified error <= a (prob >= 1-{a.delta}); Risk@a: realised error on "
-              "answered words. This is step S3 (+ certified Unknown), applied on top of each row's probabilities.", ""]
+    lines += [f"Cov@a is answered-word coverage. DocRisk@a is mean error among answered documents; WordRisk@a "
+              f"is pooled answered-word error. Certification targets DocRisk under IID source-unit assumptions, "
+              f"with confidence 1-{a.delta}, not every finite-sample WordRisk realization. "
+              "Certification status is recorded separately in ladder.csv. Historical test results are not a fresh holdout.", ""]
     open(os.path.join(a.out, "table_ladder.md"), "w", encoding="utf8").write("\n".join(lines))
     print("\n".join(lines))
     json.dump({"alphas": alphas, "delta": a.delta}, open(os.path.join(a.out, "eval_config.json"), "w"))

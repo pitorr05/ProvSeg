@@ -1,85 +1,104 @@
-> Cách làm paper và kế hoạch ICLR 2028: xem `SKILL_ICLR.md`; prompt điều phối và bản đồ SOTA 2025–2026: `PROMPT_ICLR.md`; các phiên bản nâng dần (nhánh git, prompt, chạy treo): `versions/README.md`.
+﻿# ProvSeg: structured text provenance with evidence deletion stability
 
-# ProvSeg: phát hiện từng từ do Người hay AI viết, đi lên từ SeqXGPT (EMNLP 2023)
+Một framework duy nhất trong `provseg/`; các script gọi chung model và trainer.
+Mục tiêu: định vị Human/AI theo từ, dự đoán boundary và cho phép Unknown theo
+policy đã hiệu chuẩn.
 
-**Paper gốc (baseline chính): SeqXGPT** (Wang et al., EMNLP 2023). Đây là paper A* đầu tiên làm phát hiện AI ở mức câu/từ trong văn bản trộn Người+AI. Code chính thức được giữ **nguyên văn** trong `baselines/seqxgpt/official/` (Apache-2.0).
+**Trạng thái:** regression tests và CPU integration đã chạy; GPU smoke và kết
+quả dữ liệu thật còn `PENDING_GPU`. Cơ chế nghiên cứu đã cài; novelty/hiệu quả
+vượt baseline chưa được chứng minh. Xem [readiness](docs/readiness.md),
+[công thức phương pháp](docs/method.md), [nguồn code](docs/implementation_sources.md).
 
-ProvSeg cải tiến SeqXGPT **từng bước**. Mỗi bước chỉ thêm một thứ, và bảng kết quả chính là cái thang này:
+## Luồng nghiên cứu và code
 
-| Bước | Thêm gì | Giải quyết điểm yếu nào của SeqXGPT |
+```text
+raw text + native offsets
+ -> fixed observer/performer features -> train-only normalization
+ -> context encoder + shared CNN/Transformer/BMES head
+ -> full input + leave-one-evidence-family-out passes
+ -> conservative score envelope -> constrained Viterbi
+ -> decoded-label consensus + minimum class support
+ -> span-min rule + calibrated threshold -> Human / AI / Unknown
+```
+
+| Thành phần | File | Nguồn / đóng góp |
 |---|---|---|
-| **S0** | Model SeqXGPT gốc: log-prob từ 4 LLM, CNN, Transformer, BMES-Viterbi | (baseline) |
-| **S1** | Bằng chứng *tương phản* theo từ: Fast-DetectGPT z, Binoculars x-entropy, entropy, rank | log-prob tuyệt đối là "điểm số không ý nghĩa" |
-| **S2** | Ngữ cảnh ngữ nghĩa: DeBERTa-v3 ghép vào backbone | không hiểu nội dung, yếu khi AI bị người sửa |
-| **S2b** | Boundary Curator: head "segment bắt đầu ở đây" hợp nhất vào giải mã BMES | lỗi dồn quanh ranh giới người↔AI |
-| **S3** | "Unknown" có bảo đảm: lỗi ≤ α với xác suất ≥ 1−δ (Learn-then-Test) | luôn bị ép trả lời H/A |
-| **S4** | Evidence dropout + Shapley chính xác theo từng nguồn bằng chứng = **ProvSeg** | không giải thích được "vì sao từ này là AI" |
+| Raw/native alignment | `provseg/data/alignment.py` | Giữ tọa độ benchmark; sửa preprocessing, không gọi là novelty |
+| LM statistics | `provseg/features/token_features.py` | Likelihood, entropy, Fast-DetectGPT, rank, đúng chiều CE Binoculars |
+| Backbone | `provseg/models/seqx.py` | Tổng quát hóa SeqXGPT; context/boundary head |
+| Cơ chế đề xuất | `provseg/models/coalitions.py` | Family deletion, BMES score envelope, path-consistent confidence |
+| Học/reload | `provseg/training/engine.py` | Một trainer; train-only normalization; dev selection |
+| Abstention | `provseg/conformal/selective.py` | Fixed-grid Learn-then-Test với điều kiện IID/support |
+| Benchmark | `provseg/protocol.py`, `provseg/eval/benchmark.py` | Cùng IDs/nhãn/scorer; native boundary MAE chính cho SemEval |
+| Bảng | `provseg/comparison.py` | Prediction JSONL từ baseline cài sau; CSV/JSON/Markdown/LaTeX |
 
-## Model và tài nguyên (mặc định: model nhỏ, cùng ngân sách cho cả hai lượt)
-| | Lượt 1: SeqXGPT | Lượt 2: ProvSeg |
-|---|---|---|
-| LLM đặc trưng | gpt2, gpt-neo-125m, pythia-410m, Qwen2.5-0.5B | Qwen2.5-0.5B, Qwen2.5-0.5B-Instruct |
-| Encoder | — | DeBERTa-v3-base (bf16) |
+Giả thuyết: prediction tự tin nhưng đổi nhãn sau khi bỏ một nhóm evidence có
+risk cao hơn prediction ổn định. Phải so full-input BMES, strong context control,
+rho=0/rho>0, hard/soft/no consensus, dropout và matched coverage/compute.
+Sự kết hợp này chưa tự chứng minh novelty hay bảo đảm paper A*.
 
-Ước lượng: khoảng 5GB ổ đĩa cho model, VRAM đỉnh 6–8GB (mỗi bước có in dòng `peak VRAM`).
+## Chạy GPU từng bước
 
-**Vì sao paper SeqXGPT dùng 4 LLM (GPT-2-xl, GPT-Neo-2.7B, GPT-J-6B, LLaMA-7B)?**
-- SeqXGPT-Bench được sinh ra bởi chính 4 model đó.
-- Bài toán 6 lớp của paper là đoán *model nào* viết từng câu, nên cần chính các model ấy làm "máy đo".
+Làm việc từ `ProvSeg/`, giữ `../data/` bên cạnh repo:
 
-Bài của mình chỉ phân biệt Người và AI (2 lớp), nên dùng model nhỏ cho **cả hai lượt** để so sánh công bằng. Muốn tái lập đúng số trong paper thì chạy lại với LLM gốc:
+- **Linux/Bash:** [commands_linux.md](docs/commands_linux.md).
+- **Windows/PowerShell:** [commands_powershell.md](docs/commands_powershell.md).
+- **Baseline chạy sau và bảng paper:** [comparison_protocol.md](docs/comparison_protocol.md).
+
+Chạy GPU smoke với Qwen/DeBERTa trước N=512. Máy bàn giao không có CUDA;
+parser-check không thay kiểm tra GPU, download model hoặc training thật.
+
+## Data và subset cố định
+
+| Artifact | Train | Dev | Cal | Test |
+|---|---:|---:|---:|---:|
+| `../data/processed_paper_offsets/semeval8c.jsonl` | 3.649 | 414 | 91 | 11.123 |
+| `experiments/protocol_semeval8c_n512.json` | 512 | 414 | 91 | 11.123 |
+| `experiments/protocol_semeval8c_gpu_smoke.json` | 8 | 2 | 2 | 2 |
+
+N=512 là 512 tài liệu train. Data seed=0 chọn IDs một lần; training seeds
+13/21/42 dùng nguyên subset. Manifest chứa UID/hash/source groups/labeled words.
+Không chép published scores full-data vào bảng few-shot. Test hiện có đã được
+xem trong lịch sử; freeze mới không biến nó thành holdout độc lập.
+
+Native SemEval boundary dùng `raw_text.split(" ")`; model words dùng whitespace
+và raw offsets. Không clip gold sang số model words. First-AI projection được
+khai báo; boundary giữa empty native slots có thể không khôi phục từ word labels.
+Giữ sai số lượng tử hóa đó, không dùng gold sửa prediction.
+
+## Cache/checkpoint phải tạo lại
+
+Giữ nguyên data/artifacts cũ làm lịch sử. **Không dùng cache/checkpoint cũ cho
+protocol mới.** Schema `contrast_2_raw_offsets` có 8 cột:
+
+```text
+ll_obs ent_obs ll_perf reverse_xent fdg_z log_rank rep bino_xent
+```
+
+Main chọn `ll_obs ent_obs ll_perf bino_xent fdg_z log_rank`. `bino_xent` là
+CE(observer distribution, performer logits); reverse-CE có tên riêng. Per-word
+Binoculars ratio là adapter, khác official document ratio-of-aggregates.
+`rep` chưa dùng trong main; chỉ bật nếu train-fitted direction có metadata hợp lệ.
+
+Tạo mới processed offsets -> fixed sample file -> feature cache + metadata ->
+normalization/checkpoint -> calibration -> final freeze. Run được ký theo
+source/input/config và kiểm tra checksums; đổi contract phải dùng run mới.
+
+## Kiểm tra phần mềm
+
+CPU integration dùng synthetic lexical markers, không tải pretrained model:
+
 ```bash
-S0_LMS=gpt2-xl,EleutherAI/gpt-neo-2.7B,EleutherAI/gpt-j-6b,huggyllama/llama-7b bash run_seqxgpt.sh
-```
-Cách này tốn khoảng 55GB ổ đĩa.
-
-## Cấu trúc repo
-```
-ProvSeg/
-├── run_seqxgpt.sh            LƯỢT 1: chạy lại SeqXGPT gốc  -> ../runs/seqxgpt/,  ../results/seqxgpt/
-├── run_provseg.sh            LƯỢT 2: cải tiến S1–S4 của mình -> ../runs/provseg/, ../results/provseg/
-│                                     + bảng so sánh SeqXGPT vs ProvSeg -> ../results/compare/
-├── run_baselines.sh          (để sau) Seq/Sent-RoBERTa, Fast-DetectGPT, Binoculars -> ../runs/baselines/
-├── setup_server.sh           cài đặt + tải dữ liệu (chạy 1 lần)
-│
-├── baselines/                CODE CỦA NGƯỜI KHÁC (nguyên văn, giữ license)
-│   ├── seqxgpt/official/     SeqXGPT, Seq-RoBERTa, Sent-RoBERTa (repo chính thức SeqXGPT)
-│   ├── zeroshot/             hàm chấm điểm gốc của Fast-DetectGPT, Binoculars
-│   └── compat/               thay thế fastNLP (chỉ Viterbi BMES)
-│
-├── provseg/                  CODE CỦA MÌNH
-│   ├── data/                 đọc 7 bộ dữ liệu → nhãn H/AI theo từng từ, chia train/dev/cal/test
-│   ├── features/llm_logprob.py     đặc trưng của SeqXGPT (lượt 1)
-│   ├── features/token_features.py  bằng chứng tương phản (lượt 2, S1)
-│   ├── models/seqx.py        SeqXNet: kiến trúc SeqXGPT + S1/S2/S4
-│   ├── conformal/selective.py      Unknown có bảo đảm (S3)
-│   └── eval/metrics.py       metric mức từ / câu / boundary
-│
-├── scripts/                  train_seq.py (train mọi mô hình), eval_ladder.py (bảng), explain_s4.py (giải thích),
-│                             zeroshot_sent.py, build_data.py, motivation.py, _env.sh (cấu hình chung)
-├── tests/                    kiểm tra (gồm: SeqXNet cho kết quả y hệt SeqXGPT gốc)
-├── paper/                    bản thảo LaTeX
-└── extras/                   bản v1 cũ (EFP, GCN cú pháp, RepreGuard), lưu lại, không chạy
+python scripts/smoke_framework.py --output_dir ../results_my_cpu_check --device cpu --seeds 13 21 42 --epochs 8
+python -m pytest -q -p no:cacheprovider tests
 ```
 
-## Chạy trên server
-```bash
-cd /data/ProvSeg && git pull
-SKIP_PIP=1 bash setup_server.sh      # (1 lần) clone SeqXGPT-Bench, build dữ liệu seqxgpt/semeval8c/beemo
+Output smoke phải là thư mục mới. Artifacts bàn giao:
+`../results_framework_readiness/integration_summary.json`, `execution.log`, `tables/`.
+Không dùng điểm synthetic trong bảng chất lượng thật của paper.
 
-LIMIT=50 bash run_seqxgpt.sh         # thử nhanh lượt 1 (kết quả trong ../results_test/)
-LIMIT=50 bash run_provseg.sh         # thử nhanh lượt 2
+Full GPU benchmark, official baseline reproduction, robustness/OOD, grouped
+confidence intervals và novelty validation chưa thực nghiệm. Kế hoạch ở
+`experiments/comparison_plan.json`; thiếu kết quả ghi PENDING/BLOCKED, không ghi 0.
 
-bash run_seqxgpt.sh                  # LƯỢT 1 thật: SeqXGPT gốc
-bash run_provseg.sh                  # LƯỢT 2 thật: cải tiến của mình
-cat ../results/compare/table_ladder.md   # SeqXGPT vs S1, S2, S2b, S4 trên cùng tài liệu test
-python scripts/diagnose.py --runs "../runs/seqxgpt/S0_*" "../runs/provseg/*" --data ../data/processed --out ../results/diagnose
-                                          # đo 3 lỗi của SeqXGPT (motivation), ra figF1_failure_modes.pdf
-```
-`../results/seqxgpt/repro_6way_*.json` chứa kết quả SeqXGPT 6 lớp. Kết quả này chỉ khớp với số trong paper khi chạy bằng 4 LLM gốc (xem `S0_LMS` ở trên). Với model nhỏ, đây chỉ là một con số tham khảo.
 
-## Khác biệt có chủ đích so với code gốc (đều ghi trong paper)
-- Đặc trưng S0 tính bằng HF trực tiếp, không qua server HTTP. Trung bình được tính theo ký tự thay vì theo byte, kết quả như nhau với văn bản ASCII.
-- Đặc trưng được chuẩn hoá z-score theo tập train. Giữ checkpoint có dev F1 tốt nhất.
-- Không tính đơn vị khoảng trắng: mỗi từ cách nhau bởi khoảng trắng là một bước của chuỗi.
-- Seq-RoBERTa giải mã Viterbi trên các từ (lấy sub-token đầu của mỗi từ).

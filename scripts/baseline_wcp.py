@@ -31,7 +31,7 @@ from sklearn.linear_model import LogisticRegression
 
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from _baseline_io import dump, gold, load, word_macro_f1  # noqa: E402
+from _baseline_io import dump, gold, load, word_macro_f1, add_contract_arguments, signed_run, load_arguments  # noqa: E402
 from provseg.eval.metrics import sentence_spans  # noqa: E402
 
 
@@ -117,15 +117,16 @@ def main():
     ap.add_argument("--out", default="../runs/baselines")
     ap.add_argument("--power", type=float, default=2.0, help="official README recommends 2.0 with invar weights")
     ap.add_argument("--limit", type=int, default=0)
+    add_contract_arguments(ap)
     a = ap.parse_args()
-    name = f"wcp_{a.ds}"
-    if os.path.exists(os.path.join(a.out, name, f"pred_{a.ds}.pkl")):
-        print(f"[{name}] already done -> skip")
+    name, signature, contract, complete = signed_run(a, "wcp_word_adapter")
+    if complete:
         return
-    S = load(a.ds, a.data, a.feats, "fdg", a.limit)
+    S = load_arguments(a, "fdg")
     tr = np.concatenate([s for _, s in S["train"]])
     mu, sd = tr.mean(), tr.std() + 1e-8                    # z-scale with train statistics
-    score = {sp: [segment_doc((s - mu) / sd, r["words"], a.power) for r, s in S[sp]] for sp in ("dev", "cal", "test")}
+    stages = list(dict.fromkeys(["dev", *a.predict_splits.split(",")]))
+    score = {sp: [segment_doc((s - mu) / sd, r["words"], a.power) for r, s in S[sp]] for sp in stages}
     dg = [gold(r) for r, _ in S["dev"]]
     allv = np.concatenate(score["dev"])
     grid = np.unique(np.percentile(allv, np.linspace(1, 99, 99)))
@@ -134,11 +135,12 @@ def main():
     g = np.concatenate(dg)
     m = g >= 0
     lr = LogisticRegression().fit((allv[m] - thr)[:, None], g[m]) if len(set(g[m].tolist())) == 2 else None
-    items = S["dev"] + S["cal"] + S["test"]
-    sc = score["dev"] + score["cal"] + score["test"]
+    items = [item for sp in a.predict_splits.split(",") for item in S[sp]]
+    sc = [item for sp in a.predict_splits.split(",") for item in score[sp]]
     probs = [lr.predict_proba((s - thr)[:, None])[:, 1] if lr is not None else (s > thr).astype(float) for s in sc]
     rd = dump(a.out, name, a.ds, "wcp", items, probs, [(s > thr).astype(int) for s in sc],
-              {"power": a.power, "threshold": thr, "best_dev_f1": float(max(f1s))})
+              {"power": a.power, "threshold": thr, "best_dev_f1": float(max(f1s)),
+               "signature": signature, "contract": contract, "reproduction_status": "adapted_word_model", "deterministic": True})
     print(f"[{name}] dev F1 {max(f1s):.4f} (thr {thr:.3f}) -> {rd}")
 
 

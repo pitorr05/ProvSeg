@@ -1,0 +1,24 @@
+{
+  "platform": "Windows-11-10.0.22621-SP0",
+  "python": "3.13.5 (tags/v3.13.5:6cb20a2, Jun 11 2025, 16:15:46) [MSC v.1943 64 bit (AMD64)]",
+  "packages": {
+    "torch": "2.7.1+cu118",
+    "transformers": "5.5.0",
+    "tokenizers": "0.22.1",
+    "numpy": "2.3.3",
+    "scipy": "1.16.2",
+    "scikit-learn": "1.7.2",
+    "pytest": "9.2.0",
+    "accelerate": "1.13.0",
+    "huggingface-hub": "1.11.0",
+    "sentencepiece": "0.2.1",
+    "protobuf": "6.32.1",
+    "PyYAML": "6.0.3",
+    "pandas": "2.2.3",
+    "pyarrow": "23.0.1",
+    "datasets": "4.8.4"
+  },
+  "torch_cuda_build": "11.8",
+  "cuda_available": false,
+  "scope": "Observed local CPU environment; not a GPU lockfile or tested CUDA dependency recipe."
+}
