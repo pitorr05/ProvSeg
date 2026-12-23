@@ -11,12 +11,14 @@ python -c "import torch; print(torch.__version__, torch.version.cuda); assert to
 python -c "from provseg.protocol import read_protocol; p=read_protocol('experiments/protocol_semeval8c_n512.json'); print(p['protocol_id']); print({s:v['n_documents'] for s,v in p['splits'].items()})"
 ```
 
-Copy cả processed_paper_offsets, data/protocols và manifests sang server. Trong workspace bàn giao các files này ĐÃ CÓ: bỏ qua các lệnh tạo một lần dưới đây. Nếu build trên máy mới, cần cùng raw release/hash; script từ chối ghi đè. Muốn kiểm tra rebuild, chọn output names mới rồi so hash.
+Manifest trong `experiments/` đã khóa UID + hash. Trên máy mới (server), dựng lại dữ liệu nguồn rồi tái tạo
+đúng file đã chọn; script so sha256 với manifest và dừng nếu khác (khi đó phải tạo protocol mới, không dùng tiếp).
 ```bash
 python scripts/build_data.py --only semeval8c --hf ../data/hf --refs ../refs --out ../data/processed_paper_offsets
-python scripts/create_protocol.py --data_path ../data/processed_paper_offsets/semeval8c.jsonl --output_path experiments/protocol_semeval8c_n512.json --selected_data_path ../data/protocols/semeval8c_n512.jsonl --ntrain 512 --ndev 0 --ncal 0 --ntest 0 --data_seed 0
-python scripts/create_protocol.py --data_path ../data/processed_paper_offsets/semeval8c.jsonl --output_path experiments/protocol_semeval8c_gpu_smoke.json --selected_data_path ../data/protocols/semeval8c_gpu_smoke.jsonl --ntrain 8 --ndev 2 --ncal 2 --ntest 2 --data_seed 0
+python scripts/materialize_protocol_data.py --protocol_manifest experiments/protocol_semeval8c_gpu_smoke.json --source_data_path ../data/processed_paper_offsets/semeval8c.jsonl
+python scripts/materialize_protocol_data.py --protocol_manifest experiments/protocol_semeval8c_n512.json --source_data_path ../data/processed_paper_offsets/semeval8c.jsonl
 ```
+Chỉ khi báo HASH MISMATCH mới tạo protocol mới (`scripts/create_protocol.py`, output names mới) và chạy lại mọi phương pháp trên protocol đó.
 
 
 Copy the supplied source ZIP and selected JSONL byte-for-byte. A rebuild with different line endings or Git normalization can change source/data hashes: create a new protocol and rescore every method rather than editing frozen hashes.

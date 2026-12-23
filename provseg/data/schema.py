@@ -73,7 +73,7 @@ def char_labels_to_words(text: str, char_labels: list[int]) -> tuple[list[str], 
 
 def write_jsonl(records: Iterable[Record], path: str) -> int:
     n = 0
-    with open(path, "w", encoding="utf8") as f:
+    with open(path, "w", encoding="utf8", newline="\n") as f:
         for r in records:
             f.write(json.dumps(asdict(r), ensure_ascii=False) + "\n")
             n += 1

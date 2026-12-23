@@ -61,7 +61,7 @@
     }
   },
   "scorer": {
-    "sha256": "d784b66a4cf715aef90732e85b489074b92c936a089b82e65a694cb8271c9c10",
+    "sha256": "56f9648e74636213ad145984dd250fe4ceab288efcc48c9165137400f01e6817",
     "primary_metric": "native_boundary_mae",
     "selection_metric": "native_boundary_mae",
     "convention": "common_provenance_2; raw full coverage; native boundaries if present"
@@ -72,5 +72,5 @@
     "exact-text/source checks do not certify absence of near duplicates or cross-corpus contamination",
     "not an independent fresh-holdout claim; method and calibration choices need separate freezing"
   ],
-  "protocol_id": "c33ab8d25ff836751edf6952c43baac7c2516aa0a8b5b9584b19cf5ac1554410"
+  "protocol_id": "a58868042674a94edec4e146ecc1d77f4696d8875d55543df47945443911b88c"
 }
