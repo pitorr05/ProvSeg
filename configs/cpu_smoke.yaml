@@ -1,0 +1,17 @@
+extends: framework.yaml
+name: cpu_smoke
+paths:
+  features: ../data/feats_ladder_test
+model:
+  context: ''
+  evidence_dropout: 0.1
+  decoder: bmes
+  group_dropout: false
+features:
+  columns: [0, 4]
+training:
+  epochs: 1
+  batch_size: 2
+  window: 32
+  limit: 2
+  bf16: false

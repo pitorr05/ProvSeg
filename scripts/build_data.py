@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from provseg.data.loaders import apt_eval, beemo, editlens, pasted, semeval8c, seqxgpt  # noqa: E402
+from provseg.data.loaders import apt_eval, beemo, coauthor, editlens, pasted, semeval8c, seqxgpt  # noqa: E402
 from provseg.data.schema import write_jsonl  # noqa: E402
 
 LOADERS = {
@@ -21,6 +21,7 @@ LOADERS = {
     "beemo": (beemo.load, "hf"),
     "apt_eval": (apt_eval.load, "hf"),
     "editlens": (editlens.load, "refs"),
+    "coauthor": (coauthor.load, "hf"),
 }
 
 
@@ -31,6 +32,7 @@ def main():
     ap.add_argument("--out", default="../data/processed")
     ap.add_argument("--only", default="")
     ap.add_argument("--limit", type=int, default=0, help="max records per dataset (smoke tests)")
+    ap.add_argument("--pasted_target", choices=["paraphrase", "provenance"], default="paraphrase")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     names = a.only.split(",") if a.only else list(LOADERS)
@@ -39,15 +41,21 @@ def main():
         root = a.hf if kind == "hf" else a.refs
         by_ds = collections.defaultdict(list)
         try:
-            for i, r in enumerate(fn(root)):
+            iterator = fn(root) if name != "pasted" else pasted.load(root, target=a.pasted_target)
+            for i, r in enumerate(iterator):
                 if a.limit and i >= a.limit:
                     break
-                r.meta["uid"] = f"{r.dataset}:{len(by_ds[r.dataset])}"
+                r.meta.setdefault("uid", f"{r.dataset}:{len(by_ds[r.dataset])}")
                 by_ds[r.dataset].append(r)
         except FileNotFoundError as e:
             print(f"[skip] {name}: {e}")
             continue
         for ds, recs in by_ds.items():
+            if os.path.exists(os.path.join(a.out, f"{ds}.jsonl")):
+                raise FileExistsError("data builder never overwrites a dataset; choose a new --out")
+            identifiers = [r.meta["uid"] for r in recs]
+            if len(set(identifiers)) != len(identifiers):
+                raise ValueError("duplicate dataset UID")
             n = write_jsonl(recs, os.path.join(a.out, f"{ds}.jsonl"))
             sp = collections.Counter(r.split for r in recs)
             ai = sum(r.ai_ratio for r in recs) / max(n, 1)

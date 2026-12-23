@@ -1,0 +1,2 @@
+model:
+  decoder: bmes

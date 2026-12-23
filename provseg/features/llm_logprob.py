@@ -47,8 +47,10 @@ def tokens_to_words(offsets, values, words):
 
 
 class LogProbLM:
-    def __init__(self, name, max_len=512, dtype=torch.bfloat16):
-        self.dev = "cuda" if torch.cuda.is_available() else "cpu"
+    def __init__(self, name, max_len=512, dtype=torch.bfloat16, device="auto"):
+        if device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("--device cuda requested but CUDA is unavailable")
+        self.dev = ("cuda" if torch.cuda.is_available() else "cpu") if device == "auto" else device
         self.tok = AutoTokenizer.from_pretrained(name, use_fast=True)
         if self.tok.pad_token is None:
             self.tok.pad_token = self.tok.eos_token
@@ -96,6 +98,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--lms", default=DEFAULT_LMS, help="comma-separated HF causal LMs, one channel each")
     ap.add_argument("--max_len", type=int, default=512)
+    ap.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    ap.add_argument("--bf16", action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument("--bs", type=int, default=4)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--splits", default="")
@@ -107,7 +111,7 @@ def main():
     docs = [r["words"] for r in todo]
     cols = []
     for name in a.lms.split(","):
-        lm = LogProbLM(name, a.max_len)
+        lm = LogProbLM(name, a.max_len, device=a.device, dtype=torch.bfloat16 if a.bf16 else torch.float32)
         vals = []
         for i in tqdm(range(0, len(docs), 256), desc=name, mininterval=30):
             vals += lm.doc_features(docs[i:i + 256], a.bs)

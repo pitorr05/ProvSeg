@@ -29,7 +29,9 @@ def _rows(path):
                     yield json.loads(line)
 
 
-def load_file(path: str, dataset: str, fixed_split: str | None = None) -> Iterator[Record]:
+def load_file(path: str, dataset: str, fixed_split: str | None = None, target="paraphrase") -> Iterator[Record]:
+    if target not in {"paraphrase", "provenance"}:
+        raise ValueError("PASTED target must be declared: paraphrase or provenance")
     for d in _rows(path):
         sents = [s.strip() for s in d["text"].split("</s>")]
         lab = d["label"]
@@ -38,11 +40,12 @@ def load_file(path: str, dataset: str, fixed_split: str | None = None) -> Iterat
             continue
         src = str(d.get("src", ""))
         machine_src = "human" not in src
-        words, labels, edited = [], [], []
+        words, labels, edited, intervals = [], [], [], []
         for s, l in zip(sents, lab):
             w = s.split()
+            intervals.append([len(words), len(words) + len(w)])
             words += w
-            labels += [A if (int(l) == 1 or machine_src) else H] * len(w)
+            labels += [int(l) if target == "paraphrase" else int(int(l) == 1 or machine_src)] * len(w)
             edited += [int(l)] * len(w)
         if len(words) < 8:
             continue
@@ -55,15 +58,19 @@ def load_file(path: str, dataset: str, fixed_split: str | None = None) -> Iterat
                      split=split,
                      generator="machine-src" if machine_src else "human-src",
                      domain=domain, edit_level="paraphrase",
-                     meta={"src": src, "n_para": int(sum(int(x) for x in lab))})
+                     meta={"src": src, "n_para": int(sum(int(x) for x in lab)), "target": target,
+                           "label_semantics": "ai_paraphrased_vs_not_paraphrased" if target == "paraphrase" else "ai_origin_provenance",
+                           "label_names": ["NotParaphrased", "Paraphrased"] if target == "paraphrase" else ["Human", "AI"],
+                           "sentence_intervals": intervals, "sentence_labels": [int(v) for v in lab],
+                           "raw_text": d["text"], "original_split": fixed_split})
 
 
-def load(root: str) -> Iterator[Record]:
+def load(root: str, target="paraphrase") -> Iterator[Record]:
     base = os.path.join(root, "linzw__PASTED", "x")
     # in-distribution (classification config) if unpacked
     for split in ("train", "dev", "test"):
         for p in glob.glob(os.path.join(base, "classification", "**", f"{split}.json"), recursive=True):
-            yield from load_file(p, "pasted", fixed_split={"dev": "dev"}.get(split, split))
+            yield from load_file(p, "pasted", fixed_split={"dev": "dev"}.get(split, split), target=target)
     # OOD test (different paraphraser) -> always test
     for p in glob.glob(os.path.join(base, "eval-OOD", "**", "test.json"), recursive=True):
-        yield from load_file(p, "pasted_ood", fixed_split="test")
+        yield from load_file(p, "pasted_ood", fixed_split="test", target=target)

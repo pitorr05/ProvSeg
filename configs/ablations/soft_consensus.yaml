@@ -1,0 +1,2 @@
+model:
+  require_coalition_consensus: false

@@ -94,6 +94,8 @@ def pool_words(h, word_index, W):
     NaN*0 = NaN would leak into word 0 through the clamped index."""
     B, S, D = h.shape
     valid = word_index >= 0
+    if not torch.isfinite(h[valid]).all():
+        raise FloatingPointError("non-finite encoder state at a real subtoken")
     h = torch.nan_to_num(h.float()).masked_fill(~valid.unsqueeze(-1), 0.0)
     idx = word_index.clamp(min=0)
     pooled = h.new_zeros(B, W, D).scatter_add_(1, idx.unsqueeze(-1).expand(-1, -1, D), h)
@@ -110,7 +112,7 @@ class SeqXNet(nn.Module):
     """
 
     def __init__(self, id2labels, seq_len, n_channels=4, context=None, ctx_dim=256,
-                 intermediate_size=512, num_layers=2, nhead=16, dropout_rate=0.1, boundary=False):
+                 intermediate_size=512, num_layers=2, nhead=16, dropout_rate=0.1, boundary=False, context_revision="main"):
         super().__init__()
         self.n_channels, self.seq_len = n_channels, seq_len
         self.last_boundary = None
@@ -121,7 +123,7 @@ class SeqXNet(nn.Module):
             from transformers import AutoModel
             # fp32 master weights: transformers>=5 loads checkpoints in their stored dtype (fp16 for
             # DeBERTa-v3), and AdamW on fp16 weights (eps=1e-8 underflows) turns them into NaN
-            self.enc = AutoModel.from_pretrained(context, torch_dtype=torch.float32)
+            self.enc = AutoModel.from_pretrained(context, torch_dtype=torch.float32, revision=context_revision)
             self.ctx_proj = nn.Linear(self.enc.config.hidden_size, ctx_dim)
             emb += ctx_dim
         self.embedding_size = emb

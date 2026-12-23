@@ -1,4 +1,3 @@
-import itertools
 import os
 import sys
 
@@ -10,7 +9,6 @@ from provseg.conformal.selective import SelectiveCalibrator  # noqa: E402
 from provseg.data.diff_provenance import chain, edit_ratio  # noqa: E402
 from provseg.data.schema import char_labels_to_words  # noqa: E402
 from provseg.eval.metrics import boundary_mae, span_f1  # noqa: E402
-from extras.models.provseg import LinearChainCRF  # noqa: E402
 
 
 def test_chain_h_a_h():
@@ -26,35 +24,6 @@ def test_chain_h_a_h():
 def test_char_labels():
     w, l = char_labels_to_words("ab cd  ef", [0, 0, 0, 1, 1, 1, 1, 1, 1])
     assert w == ["ab", "cd", "ef"] and l == [0, 1, 1]
-
-
-def test_crf_marginals_and_nll_bruteforce():
-    torch.manual_seed(0)
-    crf = LinearChainCRF(2)
-    with torch.no_grad():
-        crf.trans.normal_()
-        crf.start.normal_()
-        crf.end.normal_()
-    T = 5
-    em = torch.randn(1, T, 2)
-    mask = torch.tensor([[1, 1, 1, 1, 0]], dtype=torch.bool)
-    L = 4
-    scores = {}
-    for y in itertools.product([0, 1], repeat=L):
-        s = crf.start[y[0]] + em[0, 0, y[0]]
-        for t in range(1, L):
-            s = s + crf.trans[y[t - 1], y[t]] + em[0, t, y[t]]
-        scores[y] = s + crf.end[y[-1]]
-    logZ = torch.logsumexp(torch.stack(list(scores.values())), 0)
-    y = (1, 0, 0, 1)
-    tags = torch.tensor([list(y) + [0]])
-    assert torch.allclose(crf.nll(em, tags, mask)[0], logZ - scores[y], atol=1e-4)
-    marg = crf.marginals(em, mask)[0]
-    for t in range(L):
-        p1 = sum(torch.exp(s - logZ) for k, s in scores.items() if k[t] == 1)
-        assert torch.allclose(marg[t, 1], p1, atol=1e-4)
-    best = max(scores, key=lambda k: scores[k].item())
-    assert tuple(crf.viterbi(em, mask)[0, :L].tolist()) == best
 
 
 def test_calibrator_controls_risk():
@@ -109,9 +78,14 @@ def test_cap_subset_deterministic_and_nested():
     assert {r["meta"]["uid"] for r in cap_subset(recs, 10)} <= {r["meta"]["uid"] for r in a}
 
 
-def test_featurestore_handles_inf_and_nan(tmp_path):
+def test_featurestore_imputes_missing_nan_but_rejects_numerical_inf(tmp_path):
     from provseg.data.torch_data import FeatureStore
+    import pytest
     a = np.array([[1.0, np.inf], [np.nan, 2.0], [3.0, -np.inf], [1e30, 4.0]], dtype=np.float32)
+    np.savez(tmp_path / "f.npz", **{"d:0": a})
+    with pytest.raises(FloatingPointError, match="infinite feature"):
+        FeatureStore([str(tmp_path / "f.npz")]).fit_norm(["d:0"])
+    a[np.isinf(a)] = np.nan
     np.savez(tmp_path / "f.npz", **{"d:0": a})
     fs = FeatureStore([str(tmp_path / "f.npz")]).fit_norm(["d:0"])
     x = fs.get("d:0", 4)

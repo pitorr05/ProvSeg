@@ -1,0 +1,14 @@
+{
+  "scope": "Prospective common SemEval N=512 comparison. No real-data scores have been run. Venue/source evidence and ranking distinctions are in ../research_notes/BASELINE_BENCHMARK_PLAN.md and BENCHMARK_CODE_REVIEW.md; reverify when installing future baselines.",
+  "methods": [
+    {"method": "ProvSeg", "status": "PENDING_GPU", "reason": "Software CPU integration complete; real Qwen/DeBERTa GPU features and training not run."},
+    {"method": "SeqXGPT-common", "status": "PENDING", "reason": "Essential backbone control; reproduce original setting separately, then run frozen common IDs/scorer."},
+    {"method": "Strong-context-BMES", "status": "PENDING", "reason": "Strong context-only/control needed to isolate evidence deletion effects with declared optimizer budget."},
+    {"method": "SenDetEX-common", "status": "BLOCKED_RESOURCE", "reason": "Local author code has StyleExtractor shape/runner issues; native sentence reproduction not verified. See B12."},
+    {"method": "HACoDet-benchmark-adapters", "status": "BLOCKED_RESOURCE", "reason": "Benchmark/dataset and original adapters must be obtained/verified; not one interchangeable document detector."},
+    {"method": "GigaCheck-common", "status": "BLOCKED_RESOURCE", "reason": "Need verified author artifacts and native character mAP/F1@K scorer; common conversion must be declared."},
+    {"method": "InfoMask-common", "status": "BLOCKED_RESOURCE", "reason": "Need verified native SBDA/SegPrec runner and span conversion; common span F1 is not native parity."},
+    {"method": "WCP-word-adapter", "status": "PENDING", "reason": "Inherited development adapter only; sentence-native reproduction remains separate."},
+    {"method": "MRF-word-adapter", "status": "PENDING", "reason": "Inherited document-to-word adaptation; native paper loss/aggregation is not reproduced by adapter."}
+  ]
+}

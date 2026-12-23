@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import re
 from collections import defaultdict
 
 import numpy as np
@@ -49,6 +50,25 @@ def macro_f1_from_counts(c):
     return (f_ai + f_h) / 2
 
 
+def seed_id(meta):
+    """Recover explicit seeds, or the documented historical run-name convention."""
+    if "seed" in meta:
+        return int(meta["seed"])
+    match = re.search(r"_s(\d+)$", meta.get("name", ""))
+    return int(match.group(1)) if match else None
+
+
+def matched_seed_rows(target, other):
+    """Never pair unrelated seeds by list order or discard unmatched seeds."""
+    left = [seed_id(meta) for meta, _ in target]
+    right = [seed_id(meta) for meta, _ in other]
+    if None in left or None in right or len(set(left)) != len(left) or len(set(right)) != len(right):
+        return None
+    if set(left) != set(right) or len(left) < 3:
+        return None
+    return [(left.index(seed), right.index(seed)) for seed in sorted(left)]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", nargs="+", required=True)
@@ -69,8 +89,15 @@ def main():
         for meta, d in runs:
             C = np.stack([doc_counts(g, np.asarray(d[u]["pred"])) for g, u in zip(gold, test)])
             by[method_key(meta)].append((meta, C))
-        idx = rng.integers(0, len(test), size=(a.B, len(test)))
-        boot = {k: np.stack([macro_f1_from_counts(C[idx].sum(1)) for _, C in v]) for k, v in by.items()}  # (S, B)
+        groups = sorted({recs[u]["doc_id"] for u in test})
+        if not groups:
+            raise ValueError("no common source groups to evaluate")
+        membership = [[i for i, uid in enumerate(test) if recs[uid]["doc_id"] == source] for source in groups]
+        idx = rng.integers(0, len(groups), size=(a.B, len(groups)))
+        boot = {}
+        for k, values in by.items():
+            source_counts = [np.stack([C[indices].sum(0) for indices in membership]) for _, C in values]
+            boot[k] = np.stack([macro_f1_from_counts(C[idx].sum(1)) for C in source_counts])
         lines += [f"## {ds} (n={len(test)} test docs)", "", "| method | seeds | F1w mean ± std | Δ vs target [95% CI] |",
                   "|---|---:|---:|---:|"]
         tgt = boot.get(a.target)
@@ -80,11 +107,21 @@ def main():
                    "f1_mean": float(f1s.mean()), "f1_std": float(f1s.std(ddof=1)) if len(v) > 1 else 0.0}
             cell = "—"
             if tgt is not None and k != a.target:
-                n = min(len(tgt), len(boot[k]))
-                diff = (tgt[:n] - boot[k][:n]).ravel()
-                lo, hi = np.percentile(diff, [2.5, 97.5])
-                row.update(delta_lo=float(lo), delta_hi=float(hi), target_better=bool(lo > 0))
-                cell = f"{100 * diff.mean():+.2f} [{100 * lo:+.2f}, {100 * hi:+.2f}]" + (" *" if lo > 0 else "")
+                pairing = matched_seed_rows(by[a.target], v)
+                if pairing is None:
+                    row["comparison_status"] = "inconclusive: require >=3 unique matched seeds"
+                    cell = row["comparison_status"]
+                else:
+                    paired = np.stack([tgt[i] - boot[k][j] for i, j in pairing])
+                    # Paired source bootstrap for the mean across the observed,
+                    # matched seeds; it is conditional on these training seeds.
+                    diff = paired.mean(0)
+                    comparisons = max(len(by) - 1, 1)
+                    tail = 2.5 / comparisons  # Bonferroni simultaneous intervals
+                    lo, hi = np.percentile(diff, [tail, 100 - tail])
+                    row.update(delta_lo=float(lo), delta_hi=float(hi), target_better=bool(lo > 0),
+                               comparison_status="matched seeds; source bootstrap; Bonferroni intervals")
+                    cell = f"{100 * diff.mean():+.2f} [{100 * lo:+.2f}, {100 * hi:+.2f}]" + (" *" if lo > 0 else "")
             rows.append(row)
             lines.append(f"| {row['label']} | {len(v)} | {100 * row['f1_mean']:.2f} ± {100 * row['f1_std']:.2f} | {cell} |")
         lines.append("")
