@@ -106,7 +106,7 @@ def add_contract_arguments(parser):
     parser.add_argument("--data_path")
     parser.add_argument("--feature_path")
     parser.add_argument("--protocol_manifest")
-    parser.add_argument("--predict_splits", choices=["dev", "cal", "dev,cal"], default="dev",
+    parser.add_argument("--predict_splits", choices=["dev", "cal", "dev,cal", "dev,test", "dev,cal,test"], default="dev",
                         help="legacy adapted runners are development-only; final test uses the shared registered prediction scorer")
 
 

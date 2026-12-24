@@ -134,7 +134,7 @@ features from the corrected selected JSONL, retrain normalization/checkpoint,
 recalibrate and refreeze. Do not rename old `xent` cache columns as `bino_xent`.
 Original data, previous source ZIP, refs and old results remain intact.
 
-Run [Linux commands](commands_linux.md) or [PowerShell commands](commands_powershell.md)
+Run the commands in [KAGGLE.md](KAGGLE.md)
 in order: environment/manifest → real-model GPU smoke → full extraction → train
 → raw dev → calibration/selective dev → ablation → freeze/final test. Then add
 baselines through [the shared exchange](comparison_protocol.md). GPU results,

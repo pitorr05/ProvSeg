@@ -15,11 +15,11 @@ of any method source version. Training seeds never change the selected train IDs
 5. Compare structural and confidence ablations on dev, including matched coverage,
    short-span recall and compute. Do not adapt the rule using cal and retain an
    old calibration certificate. Repeated adaptive dev use must be disclosed.
-6. Freeze checkpoint/config/cache/calibration separately with freeze_protocol.py,
+6. Freeze checkpoint/config/cache/calibration separately with scripts/freeze_method.py,
    then run evaluate.py --split test --final --protocol PATH. Keep all seed results.
 
 Commands, real-model GPU smoke, fixed feature paths and full main-training flags:
-[Linux](commands_linux.md) / [PowerShell](commands_powershell.md).
+[KAGGLE.md](KAGGLE.md).
 Baseline exchange and artifact-derived tables:
 [comparison protocol](comparison_protocol.md).
 

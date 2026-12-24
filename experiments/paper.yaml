@@ -1,4 +1,0 @@
-label: 'Research runs pending. This manifest is not a populated publication table.'
-plans:
-  - ../../results_review/framework_ablation_plan.json
-output: ../../results_review/paper_assets

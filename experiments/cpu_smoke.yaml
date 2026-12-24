@@ -1,4 +1,0 @@
-label: 'CPU integration smoke: cached features, two documents per split, one epoch. No scientific ranking.'
-plans:
-  - ../../results_review/cpu_smoke_ablation_plan.json
-output: ../../results_review/cpu_smoke_assets

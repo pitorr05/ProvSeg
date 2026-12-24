@@ -1,104 +1,80 @@
 ﻿# ProvSeg: structured text provenance with evidence deletion stability
 
-Một framework duy nhất trong `provseg/`; các script gọi chung model và trainer.
-Mục tiêu: định vị Human/AI theo từ, dự đoán boundary và cho phép Unknown theo
-policy đã hiệu chuẩn.
+Định vị Human/AI theo từng từ trong văn bản đồng tác giả người–máy, dự đoán ranh giới, và cho phép trả lời Unknown theo một ngưỡng đã hiệu chỉnh.
 
-**Trạng thái:** regression tests và CPU integration đã chạy; GPU smoke và kết
-quả dữ liệu thật còn `PENDING_GPU`. Cơ chế nghiên cứu đã cài; novelty/hiệu quả
-vượt baseline chưa được chứng minh. Xem [readiness](docs/readiness.md),
-[công thức phương pháp](docs/method.md), [nguồn code](docs/implementation_sources.md).
+**Trạng thái:**
+- Đã chạy: test hồi quy và smoke CPU cho mọi luồng.
+- Chưa có: kết quả GPU trên dữ liệu thật.
+- Novelty và việc vượt baseline chưa được chứng minh.
 
-## Luồng nghiên cứu và code
+## Một lệnh: paper gốc mặc định, cờ `--use_*` bật phần của mình
 
-```text
-raw text + native offsets
- -> fixed observer/performer features -> train-only normalization
- -> context encoder + shared CNN/Transformer/BMES head
- -> full input + leave-one-evidence-family-out passes
- -> conservative score envelope -> constrained Viterbi
- -> decoded-label consensus + minimum class support
- -> span-min rule + calibrated threshold -> Human / AI / Unknown
+```bash
+python run.py                    # S0: SeqXGPT gốc (EMNLP'23) trên SemEval-2024 Task 8C
+python run.py --use_contrast     # S1: + đặc trưng observer/performer
+python run.py --use_contrast --use_context --use_boundary --use_dropout --use_stability   # S4
+python run.py --use_all          # ProvSeg đầy đủ (+ Unknown đã hiệu chỉnh)
+python run.py --baseline markov  # Markov calibration (ICLR'26), đối thủ gần nhất
+python run.py --smoke --use_all  # 8 tài liệu, 1 epoch: kiểm tra luồng chạy
 ```
 
-| Thành phần | File | Nguồn / đóng góp |
-|---|---|---|
-| Raw/native alignment | `provseg/data/alignment.py` | Giữ tọa độ benchmark; sửa preprocessing, không gọi là novelty |
-| LM statistics | `provseg/features/token_features.py` | Likelihood, entropy, Fast-DetectGPT, rank, đúng chiều CE Binoculars |
-| Backbone | `provseg/models/seqx.py` | Tổng quát hóa SeqXGPT; context/boundary head |
-| Cơ chế đề xuất | `provseg/models/coalitions.py` | Family deletion, BMES score envelope, path-consistent confidence |
-| Học/reload | `provseg/training/engine.py` | Một trainer; train-only normalization; dev selection |
-| Abstention | `provseg/conformal/selective.py` | Fixed-grid Learn-then-Test với điều kiện IID/support |
-| Benchmark | `provseg/protocol.py`, `provseg/eval/benchmark.py` | Cùng IDs/nhãn/scorer; native boundary MAE chính cho SemEval |
-| Bảng | `provseg/comparison.py` | Prediction JSONL từ baseline cài sau; CSV/JSON/Markdown/LaTeX |
+Kaggle T4 x2, các bước và thời gian ước lượng: xem **[docs/KAGGLE.md](docs/KAGGLE.md)**.
 
-Giả thuyết: prediction tự tin nhưng đổi nhãn sau khi bỏ một nhóm evidence có
-risk cao hơn prediction ổn định. Phải so full-input BMES, strong context control,
-rho=0/rho>0, hard/soft/no consensus, dropout và matched coverage/compute.
-Sự kết hợp này chưa tự chứng minh novelty hay bảo đảm paper A*.
+| Cờ | Bậc | Thành phần | File |
+|---|---|---|---|
+| (không) | S0 | SeqXGPT gốc: 4 kênh log-prob, CNN + Transformer, BMES + Viterbi | `baselines/seqxgpt/official/` |
+| `--use_contrast` | S1 | Likelihood, entropy, Fast-DetectGPT z, rank, Binoculars CE (cặp Qwen2.5-0.5B) | `provseg/features/token_features.py` |
+| `--use_context` | S2 | Ngữ cảnh DeBERTa-v3 theo từ | `provseg/models/seqx.py` |
+| `--use_boundary` | S2b | Nhánh dự đoán ranh giới | `provseg/models/seqx.py` |
+| `--use_dropout` | S3 | Bỏ ngẫu nhiên cả một nhóm bằng chứng khi train | `provseg/models/coalitions.py` |
+| `--use_stability` | S4 | Giải mã ổn định khi xoá từng nhóm bằng chứng: bao điểm thận trọng, đồng thuận nhãn | `provseg/models/coalitions.py` |
+| `--use_abstention` | S5 | Human/AI/Unknown, ngưỡng Learn-then-Test trên tập cal | `provseg/conformal/selective.py` |
 
-## Chạy GPU từng bước
+**Giả thuyết:** một dự đoán tự tin nhưng đổi nhãn khi bỏ một nhóm bằng chứng thì có rủi ro cao hơn dự đoán ổn định.
+- Phải so với: SeqXGPT, Markov (ICLR'26), WCP, và từng ablation.
+- Phải so ở cùng coverage và cùng chi phí tính toán.
+- Phải chạy 3 seed (13, 21, 42).
 
-Làm việc từ `ProvSeg/`, giữ `../data/` bên cạnh repo:
+## Cấu trúc code
 
-- **Linux/Bash:** [commands_linux.md](docs/commands_linux.md).
-- **Windows/PowerShell:** [commands_powershell.md](docs/commands_powershell.md).
-- **Baseline chạy sau và bảng paper:** [comparison_protocol.md](docs/comparison_protocol.md).
+```text
+run.py                      lệnh duy nhất: data -> features -> train -> evaluate -> results/summary.csv
+provseg/data/               loader SemEval (giữ offset gốc), schema, torch dataset
+provseg/features/           llm_logprob.py (S0, 4 LM) · token_features.py (S1+, cặp Qwen)
+provseg/models/             seqx.py (SeqXGPT tổng quát hoá) · coalitions.py (đóng góp chính)
+provseg/training/engine.py  một trainer cho mọi bậc
+provseg/conformal/          bộ hiệu chỉnh Unknown
+provseg/eval/               metric, scorer MAE ranh giới gốc của SemEval
+baselines/                  code chính thức SeqXGPT, Fast-DetectGPT, Binoculars
+scripts/baseline_*.py       Markov (ICLR'26), WCP (2026)
+experiments/                protocol đã đóng băng (N=512, smoke)
+```
 
-Chạy GPU smoke với Qwen/DeBERTa trước N=512. Máy bàn giao không có CUDA;
-parser-check không thay kiểm tra GPU, download model hoặc training thật.
+**Luồng cũ vẫn giữ để có tính tái lập:**
+- `provseg/cli.py`, `provseg/workflow.py`, `configs/`, `scripts/{train,evaluate,calibrate,...}.py`;
+- protocol khoá chặt bằng hash, có test;
+- các bước freeze và final test.
 
-## Data và subset cố định
+`run.py` là đường chính để nghiên cứu.
 
-| Artifact | Train | Dev | Cal | Test |
+## Dữ liệu
+
+SemEval-2024 Task 8 subtask C, mirror `d0rj/SemEval2024-task8`. `run.py` tự tải về.
+
+| | Train | Dev | Cal | Test |
 |---|---:|---:|---:|---:|
-| `../data/processed_paper_offsets/semeval8c.jsonl` | 3.649 | 414 | 91 | 11.123 |
-| `experiments/protocol_semeval8c_n512.json` | 512 | 414 | 91 | 11.123 |
-| `experiments/protocol_semeval8c_gpu_smoke.json` | 8 | 2 | 2 | 2 |
+| Toàn bộ (mặc định) | 3.649 | 414 | 91 | 11.123 |
+| `--ntrain 512` | 512 | 414 | 91 | 11.123 |
 
-N=512 là 512 tài liệu train. Data seed=0 chọn IDs một lần; training seeds
-13/21/42 dùng nguyên subset. Manifest chứa UID/hash/source groups/labeled words.
-Không chép published scores full-data vào bảng few-shot. Test hiện có đã được
-xem trong lịch sử; freeze mới không biến nó thành holdout độc lập.
-
-Native SemEval boundary dùng `raw_text.split(" ")`; model words dùng whitespace
-và raw offsets. Không clip gold sang số model words. First-AI projection được
-khai báo; boundary giữa empty native slots có thể không khôi phục từ word labels.
-Giữ sai số lượng tử hóa đó, không dùng gold sửa prediction.
-
-## Cache/checkpoint phải tạo lại
-
-Giữ nguyên data/artifacts cũ làm lịch sử. **Không dùng cache/checkpoint cũ cho
-protocol mới.** Schema `contrast_2_raw_offsets` có 8 cột:
-
-```text
-ll_obs ent_obs ll_perf reverse_xent fdg_z log_rank rep bino_xent
-```
-
-Main chọn `ll_obs ent_obs ll_perf bino_xent fdg_z log_rank`. `bino_xent` là
-CE(observer distribution, performer logits); reverse-CE có tên riêng. Per-word
-Binoculars ratio là adapter, khác official document ratio-of-aggregates.
-`rep` chưa dùng trong main; chỉ bật nếu train-fitted direction có metadata hợp lệ.
-
-Tạo mới processed offsets -> fixed sample file -> feature cache + metadata ->
-normalization/checkpoint -> calibration -> final freeze. Run được ký theo
-source/input/config và kiểm tra checksums; đổi contract phải dùng run mới.
+**Ghi chú về dữ liệu:**
+- **Chia dev/cal:** dev chính thức (505 tài liệu) được chia theo hash id thành 414 dev và 91 cal.
+- **Protocol N=512:** đối chiếu sha256 với `experiments/protocol_semeval8c_n512.json`.
+- **Metric chính:** MAE ranh giới gốc, đếm theo token tách bằng khoảng trắng.
+- **Lịch sử test:** tập test đã từng được xem trong quá trình phát triển, nên không được gọi là holdout độc lập.
 
 ## Kiểm tra phần mềm
 
-CPU integration dùng synthetic lexical markers, không tải pretrained model:
-
 ```bash
-python scripts/smoke_framework.py --output_dir ../results_my_cpu_check --device cpu --seeds 13 21 42 --epochs 8
 python -m pytest -q -p no:cacheprovider tests
+python run.py --smoke && python run.py --smoke --use_all
 ```
-
-Output smoke phải là thư mục mới. Artifacts bàn giao:
-`../results_framework_readiness/integration_summary.json`, `execution.log`, `tables/`.
-Không dùng điểm synthetic trong bảng chất lượng thật của paper.
-
-Full GPU benchmark, official baseline reproduction, robustness/OOD, grouped
-confidence intervals và novelty validation chưa thực nghiệm. Kế hoạch ở
-`experiments/comparison_plan.json`; thiếu kết quả ghi PENDING/BLOCKED, không ghi 0.
-
-
